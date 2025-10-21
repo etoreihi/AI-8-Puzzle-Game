@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>8-Puzzle Game</title>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.5.1/dist/confetti.browser.min.js"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: linear-gradient(135deg, #f9f9f9, #81e8e1);
+      text-align: center;
+      margin: 0;
+      padding: 20px;
+      display: flex;
+      flex-direction: row;
+      justify-content: center;
+      gap: 40px;
+    }
+    .container {
+      max-width: 600px;
+    }
+    .instructions {
+      max-width: 300px;
+      background-color: #ffffffcc;
+      padding: 20px;
+      border-radius: 10px;
+      box-shadow: 0 0 10px rgba(0,0,0,0.1);
+      text-align: left;
+      font-size: 16px;
+      color: #333;
+    }
+    h1 {
+      font-size: 60px;
+      color: #333;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    h1::before {
+      content: "\1F9E9";
+      font-size: 60px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 100px);
+      grid-gap: 4px;
+      justify-content: center;
+      margin: 20px auto;
+      background: white;
+      padding: 10px;
+      border-radius: 10px;
+      box-shadow: 0 0 15px rgba(0,0,0,0.1);
+    }
+    .tile {
+      width: 100px;
+      height: 100px;
+      border: 1px solid #ccc;
+      background-color: #eee;
+      background-size: cover;
+      transition: transform 0.1s;
+      border-radius: 5px;
+    }
+    .tile.blank {
+      background: none;
+      border: none;
+    }
+    .shake {
+      animation: shake 0.2s;
+    }
+    @keyframes shake {
+      0% { transform: translate(2px, 2px); }
+      25% { transform: translate(-2px, -2px); }
+      50% { transform: translate(2px, -2px); }
+      75% { transform: translate(-2px, 2px); }
+      100% { transform: translate(0, 0); }
+    }
+    #win-message {
+      font-size: 28px;
+      font-weight: bold;
+      color: #2e7d32;
+      margin-top: 20px;
+      display: none;
+    }
+    #fullImage {
+      display: none;
+      width: 300px;
+      margin: 20px auto;
+      transition: opacity 1s ease-in-out;
+      border-radius: 10px;
+      box-shadow: 0 0 10px rgba(0,0,0,0.15);
+    }
+    #stats {
+      margin-top: 10px;
+      font-size: 18px;
+      color: #444;
+    }
+    button {
+      padding: 8px 16px;
+      font-size: 16px;
+      margin: 5px;
+      border: none;
+      border-radius: 5px;
+      background: #0077c2;
+      color: white;
+      cursor: pointer;
+      transition: background 0.3s;
+    }
+    button:hover {
+      background: #005ea3;
+    }
+    input[type="file"] {
+      margin: 10px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>8-Puzzle Game</h1>
+    <input type="file" id="fileInput">
+    <br><br>
+    <button onclick="shuffle()"> Shuffle</button>
+    <button onclick="solve()"> Solve</button>
+    <button onclick="undo()"> Undo</button>
+
+    <div id="grid" class="grid"></div>
+
+    <div id="stats">
+      <p id="moves">Moves: 0</p>
+      <p id="best">Best: –</p>
+    </div>
+
+    <div id="win-message">You Win!</div>
+    <img id="fullImage" src="" alt="Full Image">
+
+    <br>
+    <button id="playAgainBtn" style="display:none; background: #4caf50;" onclick="playAgain()"> Play Again</button>
+  </div>
+
+  <div id="win-message">You Win!</div>
+  <img id="fullImage" src="" alt="Full Image">
+
+  <br>
+  <button id="playAgainBtn" style="display:none; background: #4caf50;" onclick="playAgain()"> Play Again</button>
+
+  <script>
+    let state = [];
+    let tiles = [];
+    let fullImage = "";
+    let solving = false;
+    let moveCount = 0;
+    let bestScore = null;
+    let history = [];
+
+    document.getElementById("fileInput").addEventListener("change", function (e) {
+      const file = e.target.files[0];
+      const formData = new FormData();
+      formData.append("image", file);
+
+      fetch("/upload", {
+        method: "POST",
+        body: formData,
+      })
+      .then(res => res.json())
+      .then(data => {
+        tiles = data.tiles;
+        state = data.state;
+        fullImage = `/static/uploads/${data.full_image}`;
+        document.getElementById("fullImage").style.display = "none";
+        document.getElementById("win-message").style.display = "none";
+        document.getElementById("playAgainBtn").style.display = "none";
+        moveCount = 0;
+        history = [];
+        render();
+      });
+    });
+
+    function render() {
+      const grid = document.getElementById("grid");
+      grid.innerHTML = "";
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+          const val = state[i][j];
+          const tile = document.createElement("div");
+          tile.className = "tile";
+          if (val === 0) {
+            tile.classList.add("blank");
+          } else {
+            tile.style.backgroundImage = `url('/static/uploads/${tiles[val - 1]}')`;
+            tile.onclick = () => moveTile(i, j);
+          }
+          grid.appendChild(tile);
+        }
+      }
+      document.getElementById("moves").innerText = "Moves: " + moveCount;
+      document.getElementById("best").innerText = "Best: " + (bestScore ?? "–");
+    }
+
+    function moveTile(i, j) {
+      if (solving) return;
+      const [x, y] = findBlank();
+      if (Math.abs(x - i) + Math.abs(y - j) === 1) {
+        history.push(JSON.parse(JSON.stringify(state)));
+        [state[x][y], state[i][j]] = [state[i][j], state[x][y]];
+        moveCount++;
+        render();
+        if (isSolved()) showWin();
+      } else {
+        const idx = i * 3 + j;
+        const tile = document.getElementsByClassName("tile")[idx];
+        tile.classList.add("shake");
+        setTimeout(() => tile.classList.remove("shake"), 200);
+      }
+    }
+
+    function undo() {
+      if (history.length > 0) {
+        state = history.pop();
+        moveCount = Math.max(0, moveCount - 1);
+        render();
+      }
+    }
+
+    function findBlank() {
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+          if (state[i][j] === 0) return [i, j];
+        }
+      }
+    }
+
+    function shuffle() {
+      if (solving) return;
+      const flat = [...Array(8).keys()].map(x => x + 1).concat([0]);
+      flat.sort(() => Math.random() - 0.5);
+      state = [flat.slice(0,3), flat.slice(3,6), flat.slice(6,9)];
+      moveCount = 0;
+      history = [];
+      document.getElementById("fullImage").style.display = "none";
+      document.getElementById("win-message").style.display = "none";
+      document.getElementById("playAgainBtn").style.display = "none";
+      document.getElementById("grid").style.display = "grid";
+      render();
+    }
+
+    function solve() {
+      solving = true;
+      fetch('/solve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state }),
+      })
+      .then(res => res.json())
+      .then(data => {
+        const steps = data.solution;
+        if (!steps || steps.length === 0) {
+          alert("No solution found.");
+          solving = false;
+          return;
+        }
+        let i = 0;
+        const interval = setInterval(() => {
+          if (i >= steps.length) {
+            clearInterval(interval);
+            solving = false;
+            showWin();
+            return;
+          }
+          state = steps[i++];
+          render();
+        }, 400);
+      })
+      .catch(err => {
+        console.error("Error:", err);
+        alert("Failed to solve the puzzle.");
+        solving = false;
+      });
+    }
+
+    function isSolved() {
+      const goal = [[1,2,3],[4,5,6],[7,8,0]];
+      return JSON.stringify(state) === JSON.stringify(goal);
+    }
+
+    function showWin() {
+      document.getElementById("grid").style.display = "none";
+      document.getElementById("fullImage").src = fullImage;
+      document.getElementById("fullImage").style.display = "block";
+      document.getElementById("win-message").style.display = "block";
+      document.getElementById("playAgainBtn").style.display = "inline-block";
+
+      if (bestScore === null || moveCount < bestScore) {
+        bestScore = moveCount;
+      }
+
+      confetti({
+        particleCount: 150,
+        spread: 70,
+        origin: { y: 0.6 }
+      });
+
+      render();
+    }
+
+    function playAgain() {
+      shuffle();
+    }
+
+    document.addEventListener("keydown", function(e) {
+      if (solving) return;
+      const [x, y] = findBlank();
+      const directions = {
+        ArrowUp: [x + 1, y],
+        ArrowDown: [x - 1, y],
+        ArrowLeft: [x, y + 1],
+        ArrowRight: [x, y - 1]
+      };
+      if (directions[e.key]) {
+        const [i, j] = directions[e.key];
+        if (i >= 0 && i < 3 && j >= 0 && j < 3) moveTile(i, j);
+      }
+    });
+  </script>
+<div class="instructions">
+  <h3>How to Play</h3>
+  <p>1. Upload a photo to generate a puzzle from it.</p>
+  <p>2. Click "Shuffle" to mix the tiles.</p>
+  <p>3. Move tiles by clicking them or using the arrow keys.</p>
+  <p>4. Click "Solve" to auto-solve the puzzle.</p>
+  <p>5. Press "Undo" to reverse your last move.</p>
+  <p>Try to solve the puzzle in the fewest moves possible. Good luck!</p>
+</div>
+
+</body>
+</html>
+
+
+
